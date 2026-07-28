@@ -19,7 +19,7 @@ export default function SignalResults({ result, onNavigate }) {
   const bs = result.buy_sell || {};
   const ls = result.long_short || {};
   // "BTC/USDT" -> "BTC" for showing position size in units of the coin
-  const assetBase = String(result.asset || result.coin?.symbol || '').split(/[/\-]/)[0].trim();
+  const assetBase = String(result.asset || result.coin?.symbol || '').split(/[/-]/)[0].trim();
 
   return (
     <div className="space-y-4">
