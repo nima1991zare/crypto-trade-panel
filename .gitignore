@@ -1,0 +1,20 @@
+node_modules/
+dist/
+.env
+.nima-profile/
+.dev*.log
+
+# local state written at runtime (keep your own copy if you want history)
+data/
+data/.server.pid
+data/server.log
+data/server.out.log
+data/server.err.log
+
+# database (your data - back it up, do not commit)
+data/nima.db
+data/nima.db-wal
+data/nima.db-shm
+data/backups/
+data/*.backup
+*.backup

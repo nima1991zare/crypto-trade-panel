@@ -1,0 +1,157 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    color-scheme: dark;
+  }
+
+  body {
+    @apply bg-background text-foreground font-sans antialiased;
+    /* Two barely-there teal lifts stop the near-black slab from reading as a
+       dead flat fill. Kept under 10% luminance so OLED panels stay dark. */
+    background-image: radial-gradient(1200px 700px at 18% -10%, #14202a 0%, transparent 60%),
+      radial-gradient(900px 600px at 110% 110%, #101c22 0%, transparent 55%);
+    background-attachment: fixed;
+  }
+
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  ::-webkit-scrollbar-track {
+    background: #0b0c10;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: #2a3441;
+    border: 2px solid #0b0c10;
+    border-radius: 6px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: #45a29e;
+  }
+
+  /* Keyboard users must always be able to see where they are. */
+  :focus-visible {
+    outline: 2px solid theme('colors.primary');
+    outline-offset: 2px;
+  }
+
+  /* Respect the OS "reduce motion" setting: kill transitions and animation
+     rather than merely shortening them. */
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}
+
+@layer components {
+  /* ---------------------------------------------------------- neumorphism ---
+     Two building blocks only: things that stick OUT (neu-card / neu-btn) and
+     things that are pressed IN (neu-inset). Everything else is a variation. */
+
+  .neu-card {
+    @apply rounded-2xl bg-surface shadow-neu border border-white/[0.05];
+  }
+
+  .neu-panel {
+    @apply rounded-xl bg-surface shadow-neu-sm border border-white/[0.05];
+  }
+
+  .neu-inset {
+    @apply rounded-xl bg-muted/80 shadow-neu-inset border border-black/40;
+  }
+
+  .neu-inset-sm {
+    @apply rounded-lg bg-muted/80 shadow-neu-inset-sm border border-black/35;
+  }
+
+  .neu-btn {
+    @apply cursor-pointer min-h-[24px] rounded-xl bg-surface text-muted-foreground shadow-neu-sm border border-white/[0.05]
+           transition-all duration-200 hover:text-foreground hover:shadow-neu
+           active:shadow-neu-inset active:text-primary
+           disabled:cursor-not-allowed disabled:opacity-40 disabled:shadow-neu-xs disabled:hover:shadow-neu-xs
+           disabled:hover:text-muted-foreground;
+  }
+
+  .neu-btn-primary {
+    /* Dark ink on the neon: white would be 1.25:1 and unreadable. */
+    @apply cursor-pointer min-h-[24px] rounded-xl bg-primary text-on-primary font-semibold shadow-neu-primary
+           transition-all duration-200 hover:brightness-110 active:shadow-neu-inset
+           disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:brightness-100;
+  }
+
+  .neu-btn-danger {
+    @apply cursor-pointer min-h-[24px] rounded-xl bg-surface text-destructive shadow-neu-sm border border-destructive/30
+           transition-all duration-200 hover:shadow-neu hover:border-destructive/50
+           active:shadow-neu-inset disabled:cursor-not-allowed disabled:opacity-40;
+  }
+
+  /* Toggle / segmented control in its two states */
+  .neu-toggle {
+    @apply cursor-pointer min-h-[24px] rounded-xl bg-surface text-muted-foreground shadow-neu-xs border border-white/[0.05]
+           transition-all duration-200 hover:text-foreground hover:shadow-neu-sm
+           disabled:cursor-not-allowed disabled:opacity-40;
+  }
+  .neu-toggle-on {
+    @apply cursor-pointer min-h-[24px] rounded-xl bg-muted/80 text-primary shadow-neu-inset-sm border border-primary/35
+           transition-all duration-200;
+  }
+
+  .neu-input {
+    @apply w-full rounded-xl bg-muted/80 text-foreground shadow-neu-inset border border-black/40
+           px-3 py-2 outline-none transition-all duration-200 placeholder:text-muted-foreground/70
+           focus:border-primary/50;
+  }
+
+  .neu-pill {
+    @apply inline-flex items-center rounded-full bg-surface shadow-neu-xs border border-white/[0.06] px-2.5 py-0.5;
+  }
+
+  /* Bare icon button (no raised slab): still has to be a legal 24x24 target
+     per WCAG 2.5.8, which p-1 around a 14px glyph is not. */
+  .icon-btn {
+    @apply inline-flex min-h-[24px] min-w-[24px] cursor-pointer items-center justify-center rounded-lg
+           text-muted-foreground transition-colors duration-200 hover:text-foreground;
+  }
+  .icon-btn-danger {
+    @apply inline-flex min-h-[24px] min-w-[24px] cursor-pointer items-center justify-center rounded-lg
+           text-muted-foreground transition-colors duration-200 hover:text-destructive;
+  }
+
+  .neu-well {
+    @apply rounded-2xl bg-muted/70 shadow-neu-inset border border-black/40;
+  }
+
+  .focus-ring {
+    @apply focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/80
+           focus-visible:ring-offset-2 focus-visible:ring-offset-background;
+  }
+
+  .stat-value {
+    @apply font-mono tabular-nums;
+  }
+}
+
+/* Persistent TradingView chart host: kept in the DOM for the whole session so
+   user drawings (trend lines, channels, fibs) are never destroyed. */
+#tv-chart-pool {
+  position: fixed;
+  left: -100000px;
+  top: 0;
+  width: 800px;
+  height: 600px;
+  pointer-events: none;
+  visibility: hidden;
+}
+#tv-chart-pool .tv-chart-instance {
+  width: 100%;
+  height: 100%;
+}
