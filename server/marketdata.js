@@ -33,6 +33,7 @@ function clampDays(days) {
 }
 
 const BUCKET_MS = {
+  '15m': 15 * MIN,
   '1h': 60 * MIN,
   '4h': 4 * 60 * MIN,
   '1d': 24 * 60 * MIN,

@@ -4,6 +4,7 @@ import TradingViewChart from './TradingViewChart.jsx';
 import NimaChart from './NimaChart.jsx';
 import { useSetting } from '../lib/settings.js';
 import SignalResults from './SignalResults.jsx';
+import AnalysisChart from './AnalysisChart.jsx';
 import AlertModal from './AlertModal.jsx';
 import { AnalysisSkeleton } from './Skeleton.jsx';
 import StreamingProgress from './StreamingProgress.jsx';
@@ -13,6 +14,7 @@ import { useActiveInterval } from '../lib/pageActive.js';
 import { compact, money, pct, pctClass, timeAgo } from '../lib/format.js';
 
 export const ANALYSIS_TIMEFRAMES = [
+  { id: '15m', label: '15M', hint: '+ 1H & 4H context' },
   { id: '1h', label: '1H', hint: '+ 4H & 1D context' },
   { id: '4h', label: '4H', hint: '+ 1D & 1W context' },
   { id: '1w', label: '1 week', hint: '+ 1M context' },
@@ -352,6 +354,10 @@ export default function CoinChart({ coin, onBack }) {
                   </button>
                 </p>
               ) : null}
+
+              {/* The analysis drawn on the chart: mapped supports/resistances,
+                  channel, trendlines and the expected forward path. */}
+              <AnalysisChart coin={coin} result={result} />
 
               <SignalResults result={result} />
 

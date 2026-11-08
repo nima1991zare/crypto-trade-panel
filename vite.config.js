@@ -29,9 +29,24 @@ import { journalApi } from './server/routes/journal.js';
 import { investApi } from './server/routes/invest.js';
 import { assistantApi } from './server/routes/assistant.js';
 
+// Node 18+ destroys any request that takes longer than 5 minutes
+// (server.requestTimeout), which the UI surfaces as a bare "Failed to fetch".
+// AI analysis calls legitimately run longer than that, so the cap comes off.
+function longRunningRequests() {
+  return {
+    name: 'nima-long-running-requests',
+    configureServer(server) {
+      if (server.httpServer) {
+        server.httpServer.requestTimeout = 0;
+      }
+    },
+  };
+}
+
 export default defineConfig({
   plugins: [
     react(),
+    longRunningRequests(),
     watchdogApi(),
     dataApi(),
     backtestApi(),

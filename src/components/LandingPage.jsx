@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import Icon, { Spinner } from './Icons.jsx';
 import WalletSummary from './WalletSummary.jsx';
-import { InvestPicksList, QuickBadge } from './InvestPicks.jsx';
+import { QuickBadge } from './InvestPicks.jsx';
 import { EmptyState } from './Skeleton.jsx';
 import { api } from '../lib/api.js';
 import { useWatchlist } from '../lib/portfolio.js';
@@ -11,7 +11,6 @@ export default function LandingPage({ onOpenCoin, onNavigate }) {
     <div className="grid gap-5 xl:grid-cols-3">
       <div className="space-y-5 xl:col-span-2">
         <WalletSummary onOpenCoin={onOpenCoin} onNavigate={onNavigate} />
-        <InvestPicksList title="Good to invest" onOpenCoin={onOpenCoin} />
       </div>
       <div className="xl:col-span-1">
         <WatchlistSignals onOpenCoin={onOpenCoin} onNavigate={onNavigate} />
@@ -22,7 +21,9 @@ export default function LandingPage({ onOpenCoin, onNavigate }) {
 
 function WatchlistSignals({ onOpenCoin, onNavigate }) {
   const [watchlist] = useWatchlist();
-  const top = watchlist.slice(0, 3);
+  // The whole watch list, not a top-3 slice. Requests still run sequentially,
+  // so a long list costs time, not parallel rate-limit failures.
+  const top = watchlist;
   const [signals, setSignals] = useState({});
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
@@ -48,7 +49,9 @@ function WatchlistSignals({ onOpenCoin, onNavigate }) {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h2 className="text-sm font-semibold">Watch-list signals</h2>
-          <p className="text-[11px] text-muted-foreground">Top 3 of your watch list · 4H / 1W / 1M</p>
+          <p className="text-[11px] text-muted-foreground">
+            {top.length ? `All ${top.length} coins on your watch list` : 'Your watch list'} · 1H / 4H / 1W / 1M
+          </p>
         </div>
         <button
           type="button"
@@ -103,10 +106,13 @@ function WatchlistSignals({ onOpenCoin, onNavigate }) {
               </div>
 
               {out?.timeframes ? (
-                <div className="mt-2 grid grid-cols-3 gap-1.5">
-                  {['4h', '1w', '1M'].map((tf) => (
-                    <QuickBadge key={tf} tf={tf} data={out.timeframes[tf]} />
-                  ))}
+                <div className="mt-2 grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+                  {/* Older cached payloads have no 1h key — the badge just skips it. */}
+                  {['1h', '4h', '1w', '1M']
+                    .filter((tf) => out.timeframes[tf])
+                    .map((tf) => (
+                      <QuickBadge key={tf} tf={tf} data={out.timeframes[tf]} />
+                    ))}
                 </div>
               ) : out?.error ? (
                 <p className="mt-2 text-[11px] text-destructive">{out.error}</p>

@@ -3,7 +3,16 @@
 // CoinGecko's rate limits.
 
 async function request(url, options) {
-  const res = await fetch(url, options);
+  let res;
+  try {
+    res = await fetch(url, options);
+  } catch {
+    // A bare "Failed to fetch" means the connection died, not that the
+    // analysis was wrong. Say something a human can act on.
+    throw new Error(
+      'Lost the connection to the local server. Check that the app is still running, then try again.'
+    );
+  }
   const text = await res.text();
   let data = null;
   if (text) {
@@ -18,6 +27,12 @@ async function request(url, options) {
     const err = new Error(message);
     err.status = res.status;
     throw err;
+  }
+  // Long-running endpoints answer 200 immediately and stream heartbeats while
+  // the AI works (see server/routes/http.js sendJsonHeartbeat); their failures
+  // arrive in-body as { __error }.
+  if (data && typeof data === 'object' && typeof data.__error === 'string') {
+    throw new Error(data.__error);
   }
   return data;
 }

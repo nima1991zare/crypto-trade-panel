@@ -16,6 +16,8 @@ import { computeIndicators } from './indicators.js';
 import { dataQuality, getCandles } from './candles.js';
 import { fetchFearGreed, fetchMarkets, fetchNews, fetchSimplePrices, searchCoins } from './marketdata.js';
 import { poolTrades, runBacktest } from './backtest.js';
+import { investCoinAnalysis, investCoinCached, investPicksCached } from './routes/invest.js';
+import { referenceFingerprint } from './routes/context.js';
 import {
   addChatMessage,
   aiCacheGet,
@@ -55,7 +57,7 @@ export const AGENT_TOOLS = [
       type: 'object',
       properties: {
         coin: { type: 'string', description: 'Ticker or CoinGecko id, e.g. "BTC" or "bitcoin".' },
-        timeframe: { type: 'string', enum: ['1h', '4h', '1d', '1w', '1mo'], description: 'Defaults to 4h.' },
+        timeframe: { type: 'string', enum: ['15m', '1h', '4h', '1d', '1w', '1mo'], description: 'Defaults to 4h.' },
       },
       required: ['coin'],
       additionalProperties: false,
@@ -122,6 +124,66 @@ export const AGENT_TOOLS = [
     },
   },
   {
+    name: 'get_invest_analysis',
+    description:
+      'The panel\'s own long-term investment view of one coin: its verdict in the "Good to invest" ranking plus ' +
+      'the full per-coin deep dive (verdict, reasoning, bullet points, 1d/1w/1M outlooks, trend projection with ' +
+      'breakout/breakdown levels and targets). Use this whenever the trader asks WHY a coin is or is not good to ' +
+      'invest in, or asks about a verdict they saw in the panel — this is the exact analysis they are looking at. ' +
+      'Cached results are free; if nothing is cached a fresh deep dive runs (~30-60s on the main model).',
+    input_schema: {
+      type: 'object',
+      properties: {
+        coin: { type: 'string', description: 'Ticker or CoinGecko id, e.g. "BTC" or "bitcoin".' },
+      },
+      required: ['coin'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'get_signal_analysis',
+    description:
+      'The panel\'s most recent stored Signal Analysis for one coin (the trade-entry analysis run from the chart ' +
+      'page): spot and leverage signals, confluence, risk grade, entry/stop/targets and the chart map with ' +
+      'supports, resistances and the projected path. Read this to explain or build on an analysis the trader ' +
+      'already ran. It only reads what is stored — if none exists it says so, and you should fall back to ' +
+      'get_market or suggest running the analysis on the Crypto page.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        coin: { type: 'string', description: 'Ticker or CoinGecko id.' },
+        timeframe: {
+          type: 'string',
+          enum: ['15m', '1h', '4h', '1w', '2w', '1mo'],
+          description: 'Optional. Without it, every stored timeframe is checked and the newest is returned.',
+        },
+      },
+      required: ['coin'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'show_chart',
+    description:
+      'Display a live candle chart of a coin to the trader, embedded directly under your reply. Use it whenever ' +
+      'you discuss a specific coin\'s price structure, levels or a verdict — the trader wants to SEE what you ' +
+      'are describing. Call it once per coin you discuss; mention the levels in your text and they can read them ' +
+      'off the chart.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        coin: { type: 'string', description: 'Ticker or CoinGecko id.' },
+        timeframe: {
+          type: 'string',
+          enum: ['15m', '1h', '4h', '1d', '1w'],
+          description: 'Chart timeframe. Defaults to 4h; use 1d or 1w for investment horizons.',
+        },
+      },
+      required: ['coin'],
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'create_alert',
     description:
       'Set a price alert. Use it when the trader asks to be told about a level, or when your advice depends on ' +
@@ -177,12 +239,19 @@ async function resolveCoin(input) {
   const known = [...state.watchlist, ...state.portfolio].find(
     (c) => String(c.symbol).toUpperCase() === upper || c.id === raw || c.coinId === raw
   );
-  if (known) return { coinId: known.id || known.coinId, symbol: String(known.symbol).toUpperCase() };
+  if (known) {
+    return {
+      coinId: known.id || known.coinId,
+      symbol: String(known.symbol).toUpperCase(),
+      name: known.name || String(known.symbol).toUpperCase(),
+      image: known.image || null,
+    };
+  }
 
   const hits = await searchCoins(raw);
   if (!hits.length) throw new Error(`no coin matched "${raw}"`);
   const exact = hits.find((h) => h.symbol === upper) || hits[0];
-  return { coinId: exact.id, symbol: exact.symbol };
+  return { coinId: exact.id, symbol: exact.symbol, name: exact.name || exact.symbol, image: exact.image || null };
 }
 
 function walletSnapshot(prices) {
@@ -277,7 +346,7 @@ export async function runAgentTool(name, input = {}, { readReferenceDocs } = {})
 
     case 'get_market': {
       const { coinId, symbol } = await resolveCoin(input.coin);
-      const tf = ['1h', '4h', '1d', '1w', '1mo'].includes(input.timeframe) ? input.timeframe : '4h';
+      const tf = ['15m', '1h', '4h', '1d', '1w', '1mo'].includes(input.timeframe) ? input.timeframe : '4h';
       const series = await getCandles({ symbol, coinId, tf });
       const q = dataQuality(series, tf);
       const ind = computeIndicators(series.candles);
@@ -423,6 +492,98 @@ export async function runAgentTool(name, input = {}, { readReferenceDocs } = {})
       };
     }
 
+    case 'get_invest_analysis': {
+      const { coinId, symbol } = await resolveCoin(input.coin);
+
+      // The ranking entry from the cached "Good to invest" list, if present.
+      const picks = investPicksCached();
+      const picksEntry =
+        picks?.picks?.find(
+          (p) => String(p.coin).toUpperCase() === symbol || p.coinId === coinId
+        ) || null;
+
+      // If the trader holds the coin, analyse THEIR position (hold vs sell),
+      // exactly like the panel does.
+      const holding = readState().portfolio.find(
+        (h) => h.coinId === coinId && Number(h.buyPrice) > 0
+      );
+      const buyPrice = holding ? Number(holding.buyPrice) : undefined;
+      const amount = holding ? holding.amount : undefined;
+
+      const cachedDive = investCoinCached({ coinId, buyPrice });
+      const analysis = cachedDive || (await investCoinAnalysis({ coinId, symbol, buyPrice, amount }));
+      // The daily-close history is for drawing, not for reasoning — drop it to
+      // keep the tool result compact.
+      const { history, ...rest } = analysis;
+      return {
+        result: {
+          symbol,
+          rankingVerdict: picksEntry
+            ? { verdict: picksEntry.verdict, reason: picksEntry.reason, marketMood: picks.marketMood }
+            : null,
+          analysis: rest,
+        },
+        summary: `investment view ${symbol}: ${rest.verdict}${cachedDive ? ' (cached)' : ' (fresh deep dive)'}`,
+      };
+    }
+
+    case 'get_signal_analysis': {
+      const { coinId, symbol } = await resolveCoin(input.coin);
+      const fingerprint = referenceFingerprint();
+      // Stored analyses stay useful for explaining "why" well past the 15-minute
+      // serving cache, so read back up to a day and report the age honestly.
+      const READ_TTL = 24 * 60 * 60 * 1000;
+      const tfs = input.timeframe ? [input.timeframe] : ['15m', '1h', '4h', '1w', '2w', '1mo'];
+
+      let newest = null;
+      const available = [];
+      for (const tf of tfs) {
+        const hit = aiCacheGet(`signal2:${coinId}:${tf}:${fingerprint}`, READ_TTL);
+        if (!hit) continue;
+        available.push({ timeframe: tf, ageMinutes: Math.round((Date.now() - hit.at) / 60000) });
+        if (!newest || hit.at > newest.at) newest = { ...hit, tf };
+      }
+
+      if (!newest) {
+        return {
+          result: {
+            symbol,
+            stored: false,
+            note:
+              'No stored signal analysis for this coin' +
+              (input.timeframe ? ` on ${input.timeframe}` : '') +
+              '. The trader can run one from the Crypto page chart, or use get_market for a live read.',
+          },
+          summary: `no stored analysis for ${symbol}`,
+        };
+      }
+
+      return {
+        result: {
+          symbol,
+          stored: true,
+          timeframe: newest.tf,
+          ageMinutes: Math.round((Date.now() - newest.at) / 60000),
+          otherStoredTimeframes: available.filter((a) => a.timeframe !== newest.tf),
+          analysis: newest.value,
+        },
+        summary: `signal analysis ${symbol} ${newest.tf} (${Math.round((Date.now() - newest.at) / 60000)}m old)`,
+      };
+    }
+
+    case 'show_chart': {
+      const { coinId, symbol, name, image } = await resolveCoin(input.coin);
+      const tf = ['15m', '1h', '4h', '1d', '1w'].includes(input.timeframe) ? input.timeframe : '4h';
+      return {
+        result: {
+          displayed: true,
+          note: `A live ${tf} candle chart of ${symbol} is now shown to the trader directly under your reply — no need to describe the candles themselves.`,
+        },
+        summary: `showed the ${symbol} ${tf} chart`,
+        display: { type: 'chart', coinId, symbol, name, image, timeframe: tf },
+      };
+    }
+
     case 'create_alert': {
       const { coinId, symbol } = await resolveCoin(input.coin);
       const price = Number(input.price);
@@ -483,6 +644,15 @@ have direct read access to their panel, and you take a small number of concrete 
 - **Look before you speak.** Call get_wallet before any sizing or trade suggestion. Call get_market before any
   statement about price, trend or a level. Call read_playbook whenever the question touches method, risk or
   money management — those documents are the trader's own system and they outrank generic advice.
+- **Ground answers in the panel's own analyses.** When the trader asks about a verdict they saw — "why is BTC
+  good to invest", "why did it say sell" — call get_invest_analysis (for the investment view) or
+  get_signal_analysis (for a chart Signal Analysis) and explain from THAT analysis: its reasons, timeframe
+  outlooks, levels and projection. Answer follow-up questions from the same material, and only add
+  get_market / get_news / read_playbook when they deepen the explanation.
+- **Show the chart.** Whenever you discuss a specific coin's price, structure, levels or verdict, call
+  show_chart for that coin (pick the timeframe that matches the discussion — 1d/1w for investing, 4h and
+  below for trading). The trader sees the live chart under your reply, so tie your words to what is visible:
+  name the levels, the trend and the invalidation.
 - **Use web_search for anything current** that your tools do not cover (news you have not been given,
   regulation, launches, macro) and cite what you used.
 - **Never invent a number.** Every price, indicator value, balance or statistic in your reply must have come

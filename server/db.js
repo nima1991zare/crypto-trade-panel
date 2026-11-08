@@ -88,7 +88,10 @@ CREATE TABLE IF NOT EXISTS journal (
   mae            REAL,
   mfe            REAL,
   resolution     TEXT,
-  note           TEXT
+  note           TEXT,
+  pnl_usdt       REAL,
+  balance_after  REAL,
+  settled_at     TEXT
 );
 
 CREATE TABLE IF NOT EXISTS news_ratings (
@@ -197,6 +200,14 @@ function migrate() {
     // spot holdings are long-term investments unless told otherwise.
     db.exec("ALTER TABLE holdings ADD COLUMN sleeve TEXT NOT NULL DEFAULT 'investment'");
   }
+
+  // Manual money settlement of a journal trade: realised P&L in USDT and the
+  // exact wallet balance after fees, typed in by the trader when the position
+  // actually closed on the exchange.
+  const journalCols = db.prepare('PRAGMA table_info(journal)').all().map((c) => c.name);
+  if (!journalCols.includes('pnl_usdt')) db.exec('ALTER TABLE journal ADD COLUMN pnl_usdt REAL');
+  if (!journalCols.includes('balance_after')) db.exec('ALTER TABLE journal ADD COLUMN balance_after REAL');
+  if (!journalCols.includes('settled_at')) db.exec('ALTER TABLE journal ADD COLUMN settled_at TEXT');
 }
 
 function metaGet(key) {
@@ -413,14 +424,17 @@ function insertJournalRow(e) {
   getDbRaw()
     .prepare(
       `INSERT INTO journal (id, created_at, updated_at, source, asset, coin_id, symbol, timeframe, warning,
-                            buy_sell, long_short, outcome, outcome_source, result_r, mae, mfe, resolution, note)
+                            buy_sell, long_short, outcome, outcome_source, result_r, mae, mfe, resolution, note,
+                            pnl_usdt, balance_after, settled_at)
        VALUES (@id, @created_at, @updated_at, @source, @asset, @coin_id, @symbol, @timeframe, @warning,
-               @buy_sell, @long_short, @outcome, @outcome_source, @result_r, @mae, @mfe, @resolution, @note)
+               @buy_sell, @long_short, @outcome, @outcome_source, @result_r, @mae, @mfe, @resolution, @note,
+               @pnl_usdt, @balance_after, @settled_at)
        ON CONFLICT(id) DO UPDATE SET
          updated_at = excluded.updated_at, outcome = excluded.outcome, outcome_source = excluded.outcome_source,
          result_r = excluded.result_r, mae = excluded.mae, mfe = excluded.mfe,
          resolution = excluded.resolution, note = excluded.note, warning = excluded.warning,
-         buy_sell = excluded.buy_sell, long_short = excluded.long_short, created_at = excluded.created_at`
+         buy_sell = excluded.buy_sell, long_short = excluded.long_short, created_at = excluded.created_at,
+         pnl_usdt = excluded.pnl_usdt, balance_after = excluded.balance_after, settled_at = excluded.settled_at`
     )
     .run({
       id: String(e.id ?? Date.now()),
@@ -441,6 +455,9 @@ function insertJournalRow(e) {
       mfe: Number.isFinite(Number(e.mfe)) ? Number(e.mfe) : null,
       resolution: j(e.resolution),
       note: e.note ?? null,
+      pnl_usdt: Number.isFinite(Number(e.pnlUsdt)) ? Number(e.pnlUsdt) : null,
+      balance_after: Number.isFinite(Number(e.balanceAfter)) ? Number(e.balanceAfter) : null,
+      settled_at: e.settledAt ?? null,
     });
 }
 
@@ -464,6 +481,9 @@ function journalToApi(row) {
     mfe: row.mfe,
     resolution: unj(row.resolution),
     note: row.note,
+    pnlUsdt: row.pnl_usdt,
+    balanceAfter: row.balance_after,
+    settledAt: row.settled_at,
   };
 }
 

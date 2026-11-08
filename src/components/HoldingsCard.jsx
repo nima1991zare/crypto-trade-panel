@@ -13,6 +13,7 @@ import { api } from '../lib/api.js';
 import { addAlertOnce } from '../lib/alerts.js';
 import {
   addHolding,
+  dedupePortfolio,
   holdingPnl,
   patchHolding,
   removeHolding,
@@ -36,6 +37,13 @@ export default function HoldingsCard({ onOpenCoin }) {
   const [draft, setDraft] = useState({ coin: null, buyPrice: '', amount: '', sleeve: 'investment' });
 
   const ids = [...new Set(portfolio.map((h) => h.coinId))];
+
+  // Portfolios saved before same-coin buys were averaged can hold duplicate
+  // rows for one coin — fold them into a single averaged position. Runs again
+  // after server hydration in case the durable copy still has duplicates.
+  useEffect(() => {
+    if (ids.length !== portfolio.length) dedupePortfolio();
+  }, [portfolio, ids.length]);
 
   const idsKey = ids.join(',');
   useActiveInterval(

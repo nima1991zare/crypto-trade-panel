@@ -6,6 +6,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import Icon, { NimaMark, Spinner } from './Icons.jsx';
+import NimaChart from './NimaChart.jsx';
 import { getJson, postJson } from '../lib/api.js';
 import { usePageActive } from '../lib/pageActive.js';
 import SpendCounter from './SpendCounter.jsx';
@@ -13,6 +14,7 @@ import SpendCounter from './SpendCounter.jsx';
 const SUGGESTIONS = [
   'Look at my wallet and tell me what I should do next',
   'Is there a valid setup on anything in my watch list right now?',
+  'Why is BTC good to invest in right now? Show me the chart',
   'What does my journal say about which setup actually works for me?',
   'How much USDT should I risk on BTC at the moment, and why?',
   'Set an alert where BTC would invalidate the current structure',
@@ -27,10 +29,18 @@ const TOOL_LABELS = {
   get_journal: 'read your journal',
   get_backtest: 'ran a backtest',
   read_playbook: 'read your playbook',
+  get_invest_analysis: 'read the investment analysis',
+  get_signal_analysis: 'read the signal analysis',
+  show_chart: 'showed the chart',
   create_alert: 'created an alert',
   add_to_watchlist: 'added to your watch list',
   add_journal_note: 'wrote a journal note',
 };
+
+/** Chart displays attached to a message by the show_chart tool. */
+function chartsOf(m) {
+  return (m.tools || []).filter((t) => t?.display?.type === 'chart' && t.display.coinId);
+}
 
 export default function AiAssistantPage({ onNavigate }) {
   return (
@@ -101,6 +111,15 @@ function AgentChat() {
     }
   };
 
+  // Indices of the two most recent messages that carry a chart — only those get
+  // a live chart; older ones collapse to a note.
+  const liveChartIdx = new Set(
+    messages
+      .map((m, i) => (chartsOf(m).length ? i : -1))
+      .filter((i) => i >= 0)
+      .slice(-2)
+  );
+
   return (
     <div className="neu-card flex h-[calc(100vh-11rem)] flex-col">
       <div className="flex flex-wrap items-start justify-between gap-2 p-4">
@@ -151,40 +170,69 @@ function AgentChat() {
           </div>
         ) : null}
 
-        {messages.map((m, i) => (
-          <div key={m.id || i} className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
-            <div className="max-w-[88%]">
-              <div
-                className={`whitespace-pre-wrap px-3.5 py-2.5 text-sm leading-relaxed ${
-                  m.role === 'user'
-                    ? 'rounded-2xl bg-primary text-on-primary shadow-neu-primary'
-                    : 'neu-inset text-foreground'
-                }`}
-              >
-                {m.content}
-              </div>
-              {m.tools?.length ? (
-                <ul className="mt-1.5 flex flex-wrap gap-1.5">
-                  {m.tools.map((t, n) => (
-                    <li
-                      key={`${t.tool}-${n}`}
-                      className={`neu-pill text-[10px] ${
-                        t.error ? 'text-destructive' : t.wrote ? 'text-accent' : 'text-muted-foreground'
-                      }`}
-                      title={t.summary}
-                    >
-                      <Icon
-                        name={t.error ? 'warning' : t.wrote ? 'check' : 'info'}
-                        className="mr-1 inline h-2.5 w-2.5"
+        {messages.map((m, i) => {
+          const charts = chartsOf(m);
+          // Only the most recent chart-bearing replies keep a LIVE chart mounted,
+          // so a long conversation does not stack up dozens of candle pollers.
+          const live = liveChartIdx.has(i);
+          return (
+            <div key={m.id || i} className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
+              <div className={charts.length ? 'w-full max-w-full' : 'max-w-[88%]'}>
+                <div
+                  className={`whitespace-pre-wrap px-3.5 py-2.5 text-sm leading-relaxed ${
+                    m.role === 'user'
+                      ? 'rounded-2xl bg-primary text-on-primary shadow-neu-primary'
+                      : 'neu-inset text-foreground'
+                  }`}
+                >
+                  {m.content}
+                </div>
+
+                {charts.map((t, n) =>
+                  live ? (
+                    <div key={`chart-${n}`} className="mt-2">
+                      <NimaChart
+                        coin={{
+                          id: t.display.coinId,
+                          name: t.display.name || t.display.symbol,
+                          symbol: t.display.symbol,
+                          image: t.display.image || null,
+                        }}
+                        initialTimeframe={t.display.timeframe || '4h'}
                       />
-                      {TOOL_LABELS[t.tool] || t.tool}
-                    </li>
-                  ))}
-                </ul>
-              ) : null}
+                    </div>
+                  ) : (
+                    <p key={`chart-${n}`} className="neu-inset mt-2 p-2.5 text-[11px] text-muted-foreground">
+                      <Icon name="chart" className="mr-1 inline h-3 w-3" />
+                      {t.display.symbol} {t.display.timeframe || '4h'} chart was shown here — ask about it again
+                      to bring it back.
+                    </p>
+                  )
+                )}
+
+                {m.tools?.length ? (
+                  <ul className="mt-1.5 flex flex-wrap gap-1.5">
+                    {m.tools.map((t, n) => (
+                      <li
+                        key={`${t.tool}-${n}`}
+                        className={`neu-pill text-[10px] ${
+                          t.error ? 'text-destructive' : t.wrote ? 'text-accent' : 'text-muted-foreground'
+                        }`}
+                        title={t.summary}
+                      >
+                        <Icon
+                          name={t.error ? 'warning' : t.wrote ? 'check' : 'info'}
+                          className="mr-1 inline h-2.5 w-2.5"
+                        />
+                        {TOOL_LABELS[t.tool] || t.tool}
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+              </div>
             </div>
-          </div>
-        ))}
+          );
+        })}
 
         {loading ? (
           <div className="flex justify-start">

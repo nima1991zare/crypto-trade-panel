@@ -14,13 +14,18 @@ export function usePageActive() {
 
 /**
  * setInterval that only fires while this page is on screen AND the browser tab is
- * visible. Runs once immediately when the page becomes active (unless disabled),
- * so returning to a page shows fresh data without a wasteful poll while hidden.
+ * visible. Runs once when the page first becomes active (unless disabled). On
+ * later returns to the page it only fires when a full interval has actually
+ * elapsed since the last run — merely switching tabs back and forth no longer
+ * restarts loads whose data is still fresh.
  */
 export function useActiveInterval(callback, ms, { immediate = true, enabled = true } = {}) {
   const active = usePageActive();
   const fn = useRef(callback);
   fn.current = callback;
+  // 0 = never ran. Lives in a ref, so it survives tab switches (pages stay
+  // mounted) and correctly tracks "when did this last actually run".
+  const lastRun = useRef(0);
 
   useEffect(() => {
     if (!enabled || !active || !ms) return undefined;
@@ -29,13 +34,15 @@ export function useActiveInterval(callback, ms, { immediate = true, enabled = tr
     const tick = () => {
       if (stopped) return;
       if (document.visibilityState !== 'visible') return;
+      lastRun.current = Date.now();
       fn.current();
     };
+    const due = () => !lastRun.current || Date.now() - lastRun.current >= ms;
 
-    if (immediate) tick();
+    if (immediate && due()) tick();
     const timer = setInterval(tick, ms);
     const onVisible = () => {
-      if (document.visibilityState === 'visible') tick();
+      if (document.visibilityState === 'visible' && due()) tick();
     };
     document.addEventListener('visibilitychange', onVisible);
 

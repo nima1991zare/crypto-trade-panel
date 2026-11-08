@@ -14,6 +14,39 @@ function signalLabel(s) {
   return String(s || 'no_trade').replace('_', ' ').toUpperCase();
 }
 
+const RISK_STYLE = {
+  low: 'text-gain border-gain/35',
+  medium: 'text-secondary border-secondary/35',
+  high: 'text-loss border-loss/35',
+};
+
+/** Risk grade + honest confidence — this replaces the old blanket "NO TRADE". */
+function RiskBadge({ risk, confidence }) {
+  const grade = String(risk || '').toLowerCase();
+  const conf = Number(confidence);
+  if (!RISK_STYLE[grade] && !Number.isFinite(conf)) return null;
+  return (
+    <div className="flex items-center gap-2">
+      {RISK_STYLE[grade] ? (
+        <span
+          className={`neu-inset-sm border px-2 py-1 text-[11px] font-bold uppercase ${RISK_STYLE[grade]}`}
+          title="Risk grade from confluence: 4+ agreeing factors = low, 3 = medium, fewer = high"
+        >
+          {grade} risk
+        </span>
+      ) : null}
+      {Number.isFinite(conf) ? (
+        <span
+          className="neu-pill stat-value text-[11px] text-muted-foreground"
+          title="The engine's honest estimate that this plan reaches its first target before the stop"
+        >
+          {conf}% conf
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
 export default function SignalResults({ result, onNavigate }) {
   if (!result) return null;
   const bs = result.buy_sell || {};
@@ -43,13 +76,16 @@ export default function SignalResults({ result, onNavigate }) {
               <h3 className="text-sm font-semibold">Buy / Sell</h3>
               <p className="text-[11px] text-muted-foreground">Spot — no leverage</p>
             </div>
-            <span
-              className={`neu-inset-sm border px-2.5 py-1 text-xs font-bold ${
-                SIGNAL_STYLE[bs.signal] || SIGNAL_STYLE.no_trade
-              }`}
-            >
-              {signalLabel(bs.signal)}
-            </span>
+            <div className="flex items-center gap-2">
+              <RiskBadge risk={bs.risk} confidence={bs.confidence} />
+              <span
+                className={`neu-inset-sm border px-2.5 py-1 text-xs font-bold ${
+                  SIGNAL_STYLE[bs.signal] || SIGNAL_STYLE.no_trade
+                }`}
+              >
+                {signalLabel(bs.signal)}
+              </span>
+            </div>
           </div>
 
           <dl className="neu-inset mt-3 divide-y divide-white/[0.04] px-3">
@@ -71,6 +107,7 @@ export default function SignalResults({ result, onNavigate }) {
               <p className="text-[11px] text-muted-foreground">Derivatives — conservative leverage</p>
             </div>
             <div className="flex items-center gap-2">
+              <RiskBadge risk={ls.risk} confidence={ls.confidence} />
               {ls.leverage && ls.leverage !== '-' ? (
                 <span className="neu-pill stat-value text-xs text-accent">{ls.leverage}</span>
               ) : null}

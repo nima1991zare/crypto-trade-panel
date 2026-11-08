@@ -10,7 +10,7 @@ import { AGENT_SYSTEM, AGENT_TOOLS, runAgentTool } from '../agent.js';
 import { LEARN_SCHEMA, LEARN_SYSTEM, panelInventory } from '../learn.js';
 import { fetchFearGreed } from '../marketdata.js';
 import { addChatMessage, clearChat, listChat, recordSpend } from '../db.js';
-import { failure, isAuthError, readJsonBody, sendJson } from './http.js';
+import { errorText, failure, isAuthError, readJsonBody, sendJson } from './http.js';
 import {
   KEY_HELP,
   MODEL,
@@ -162,11 +162,7 @@ operate it; the briefing should be about *now*.`;
           return res.end();
         } catch (err) {
           try {
-            send('error', {
-              error: isAuthError(err)
-                ? 'Anthropic rejected the request — check the API key in .env.'
-                : String(err?.message || 'Learning run failed'),
-            });
+            send('error', { error: errorText(err, 'Learning run failed') });
           } catch {
             /* headers already sent */
           }
@@ -258,7 +254,14 @@ operate it; the briefing should be about *now*.`;
               for (const block of message.content.filter((b) => b.type === 'tool_use')) {
                 try {
                   const out = await runAgentTool(block.name, block.input || {}, { readReferenceDocs });
-                  used.push({ tool: block.name, summary: out.summary, wrote: Boolean(out.wrote) });
+                  used.push({
+                    tool: block.name,
+                    summary: out.summary,
+                    wrote: Boolean(out.wrote),
+                    // e.g. show_chart: the frontend renders this under the reply,
+                    // and it is persisted with the message so it survives reloads.
+                    ...(out.display ? { display: out.display } : {}),
+                  });
                   results.push({
                     type: 'tool_result',
                     tool_use_id: block.id,

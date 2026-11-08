@@ -1,9 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import Icon, { Spinner } from './Icons.jsx';
 import ConfirmDialog from './ConfirmDialog.jsx';
 import { EmptyState, SkeletonRows } from './Skeleton.jsx';
-import { api } from '../lib/api.js';
+import { api, postJson } from '../lib/api.js';
 import { timeAgo } from '../lib/format.js';
+import { setCashBalance, usePortfolio } from '../lib/portfolio.js';
+import { cashBudget, isCash } from '../lib/risk.js';
 
 const OUTCOMES = [
   { id: 'open', label: 'Open', className: 'text-primary-soft border-primary/35' },
@@ -19,6 +21,35 @@ export default function JournalPage() {
   const [pending, setPending] = useState(null);
   const [resolving, setResolving] = useState(false);
   const [resolveInfo, setResolveInfo] = useState(null);
+  const [portfolio] = usePortfolio();
+
+  // Live USDT budget and (rough) deployed capital, for settling trades into the wallet.
+  const budget = cashBudget(portfolio);
+  const deployed = portfolio
+    .filter((h) => !h.cash && !isCash(h.symbol))
+    .reduce((sum, h) => {
+      const v = (Number(h.amount) || 0) * (Number(h.buyPrice) || 0);
+      return sum + (Number.isFinite(v) ? v : 0);
+    }, 0);
+
+  // Settle a closed position into the wallet: journal outcome + realised P&L,
+  // the exact post-fee USDT balance, and an equity snapshot for the charts.
+  const settle = async (entry, { outcome, pnlUsdt, balanceAfter }) => {
+    const patchBody = {
+      outcome,
+      outcomeSource: 'manual',
+      pnlUsdt,
+      balanceAfter,
+      settledAt: new Date().toISOString(),
+    };
+    await patch(entry.id, patchBody);
+    setCashBalance(balanceAfter);
+    try {
+      await postJson('/api/equity', { budget: balanceAfter, deployed, pnl: pnlUsdt });
+    } catch {
+      /* snapshot is best-effort; the next Money-page visit records one anyway */
+    }
+  };
 
   const load = async () => {
     try {
@@ -131,6 +162,8 @@ export default function JournalPage() {
         />
       </div>
 
+      <RealizedPnlChart entries={entries} budget={budget} />
+
       {error ? (
         <p role="alert" className="neu-inset border-destructive/30 p-3 text-xs text-destructive">
           {error}
@@ -229,6 +262,8 @@ export default function JournalPage() {
               })}
             </div>
 
+            <SettleBox entry={e} budget={budget} onSettle={settle} />
+
             <textarea
               defaultValue={e.note || ''}
               onBlur={(ev) => {
@@ -261,6 +296,247 @@ export default function JournalPage() {
         }}
       />
     </div>
+  );
+}
+
+const fmtUsdt = (n) =>
+  Number.isFinite(Number(n))
+    ? Number(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+    : '—';
+
+/**
+ * Close a position into the wallet. The trader says whether the stop or a target
+ * was hit, then types the REAL result from the exchange — either the P&L or the
+ * new USDT balance (the two inputs stay in sync). Typing the exact balance is
+ * the accurate path: it absorbs fees, funding and taxes that no estimate can.
+ */
+function SettleBox({ entry, budget, onSettle }) {
+  const [mode, setMode] = useState(null); // 'win' | 'loss' | null
+  const [pnl, setPnl] = useState('');
+  const [balance, setBalance] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  // Already settled — show the money outcome instead of the form.
+  if (Number.isFinite(Number(entry.pnlUsdt)) && entry.settledAt) {
+    const p = Number(entry.pnlUsdt);
+    return (
+      <div className="neu-inset mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 p-2.5 text-[11px]">
+        <span className="text-muted-foreground">
+          Settled{' '}
+          <span className={`stat-value ${p >= 0 ? 'text-gain' : 'text-loss'}`}>
+            {p >= 0 ? '+' : ''}
+            {fmtUsdt(p)} USDT
+          </span>
+        </span>
+        {Number.isFinite(Number(entry.balanceAfter)) ? (
+          <span className="text-muted-foreground">
+            wallet after <span className="stat-value text-foreground">{fmtUsdt(entry.balanceAfter)} USDT</span>
+          </span>
+        ) : null}
+        <span className="ml-auto text-muted-foreground/70">{timeAgo(entry.settledAt)}</span>
+      </div>
+    );
+  }
+
+  const openForm = (m) => {
+    setMode(m);
+    setPnl('');
+    setBalance(budget > 0 ? budget.toFixed(2) : '');
+  };
+
+  // Keep the two inputs consistent: balance = current USDT + P&L.
+  const onPnlChange = (v) => {
+    setPnl(v);
+    const n = Number(v);
+    if (Number.isFinite(n) && budget > 0) setBalance((budget + n).toFixed(2));
+  };
+  const onBalanceChange = (v) => {
+    setBalance(v);
+    const n = Number(v);
+    if (Number.isFinite(n) && budget > 0) setPnl((n - budget).toFixed(2));
+  };
+
+  const balNum = Number(balance);
+  const pnlNum = Number(pnl);
+  const valid = Number.isFinite(balNum) && balNum >= 0 && Number.isFinite(pnlNum);
+
+  const confirm = async () => {
+    if (!valid || !mode) return;
+    setSaving(true);
+    try {
+      await onSettle(entry, { outcome: mode, pnlUsdt: pnlNum, balanceAfter: balNum });
+    } finally {
+      setSaving(false);
+      setMode(null);
+    }
+  };
+
+  return (
+    <div className="neu-inset mt-3 p-2.5">
+      <div className="flex flex-wrap items-center gap-2">
+        <p className="text-[11px] uppercase tracking-wide text-muted-foreground">Close into wallet</p>
+        <div className="ml-auto flex gap-1.5">
+          <button
+            type="button"
+            onClick={() => openForm('win')}
+            aria-pressed={mode === 'win'}
+            className={`focus-ring rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${
+              mode === 'win' ? 'border-gain/35 text-gain shadow-neu-inset-sm' : 'border-transparent text-muted-foreground shadow-neu-xs hover:text-gain'
+            }`}
+          >
+            Hit TP — won
+          </button>
+          <button
+            type="button"
+            onClick={() => openForm('loss')}
+            aria-pressed={mode === 'loss'}
+            className={`focus-ring rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${
+              mode === 'loss' ? 'border-loss/35 text-loss shadow-neu-inset-sm' : 'border-transparent text-muted-foreground shadow-neu-xs hover:text-loss'
+            }`}
+          >
+            Hit SL — lost
+          </button>
+        </div>
+      </div>
+
+      {mode ? (
+        <div className="mt-2 space-y-2">
+          <p className="text-[11px] text-muted-foreground">
+            Current USDT in wallet: <span className="stat-value text-foreground">{fmtUsdt(budget)}</span>. Enter
+            either number — the exact new balance from your exchange is the accurate one (fees and taxes
+            included).
+          </p>
+          <div className="grid gap-2 sm:grid-cols-2">
+            <label className="block">
+              <span className="text-[11px] text-muted-foreground">P&amp;L of this trade (USDT, +/-)</span>
+              <input
+                type="number"
+                step="any"
+                value={pnl}
+                onChange={(ev) => onPnlChange(ev.target.value)}
+                placeholder={mode === 'win' ? 'e.g. 42.50' : 'e.g. -18.75'}
+                className="neu-input focus-ring mt-1 text-xs"
+              />
+            </label>
+            <label className="block">
+              <span className="text-[11px] text-muted-foreground">New USDT balance in wallet</span>
+              <input
+                type="number"
+                step="any"
+                value={balance}
+                onChange={(ev) => onBalanceChange(ev.target.value)}
+                placeholder="exact figure from the exchange"
+                className="neu-input focus-ring mt-1 text-xs"
+              />
+            </label>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={confirm}
+              disabled={!valid || saving}
+              className="neu-btn-primary focus-ring flex items-center gap-1.5 px-3 py-1.5 text-xs"
+            >
+              {saving ? <Spinner className="h-3 w-3" /> : <Icon name="check" className="h-3.5 w-3.5" />}
+              {mode === 'win' ? 'Record win' : 'Record loss'}
+              {Number.isFinite(pnlNum) && pnl !== '' ? ` (${pnlNum >= 0 ? '+' : ''}${fmtUsdt(pnlNum)} USDT)` : ''}
+            </button>
+            <button
+              type="button"
+              onClick={() => setMode(null)}
+              className="neu-btn focus-ring px-3 py-1.5 text-xs"
+            >
+              Cancel
+            </button>
+            {valid ? (
+              <span className="text-[11px] text-muted-foreground">
+                wallet {fmtUsdt(budget)} → <span className="stat-value text-foreground">{fmtUsdt(balNum)}</span> USDT
+              </span>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * Realised trading profit, from the money actually recorded at settlement —
+ * cumulative P&L in USDT over time, drawn from the journal itself.
+ */
+function RealizedPnlChart({ entries, budget }) {
+  const points = useMemo(() => {
+    const settled = entries
+      .filter((e) => Number.isFinite(Number(e.pnlUsdt)) && e.settledAt)
+      .sort((a, b) => new Date(a.settledAt) - new Date(b.settledAt));
+    let cum = 0;
+    return settled.map((e) => {
+      cum += Number(e.pnlUsdt);
+      return { at: e.settledAt, pnl: Number(e.pnlUsdt), cum, asset: e.asset };
+    });
+  }, [entries]);
+
+  if (!points.length) return null;
+
+  const total = points[points.length - 1].cum;
+  const W = 100;
+  const H = 32;
+  const values = [0, ...points.map((p) => p.cum)];
+  const min = Math.min(...values);
+  const max = Math.max(...values);
+  const span = max - min || 1;
+  const x = (i) => (points.length === 1 ? W : (i / (points.length - 1)) * W);
+  const y = (v) => H - ((v - min) / span) * H;
+  const poly = points.map((p, i) => `${x(i).toFixed(2)},${y(p.cum).toFixed(2)}`).join(' ');
+  const zeroY = y(0);
+  const tone = total >= 0 ? 'text-gain' : 'text-loss';
+
+  return (
+    <section className="neu-card p-4">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <div>
+          <h2 className="text-sm font-semibold">Wallet profit from closed trades</h2>
+          <p className="text-[11px] text-muted-foreground">
+            Cumulative realised P&amp;L in USDT — real post-fee numbers you entered at settlement
+          </p>
+        </div>
+        <div className="text-right">
+          <p className={`stat-value text-lg ${tone}`}>
+            {total >= 0 ? '+' : ''}
+            {fmtUsdt(total)} USDT
+          </p>
+          <p className="text-[11px] text-muted-foreground">
+            {points.length} settled trade{points.length === 1 ? '' : 's'}
+            {budget > 0 ? ` · wallet now ${fmtUsdt(budget)} USDT` : ''}
+          </p>
+        </div>
+      </div>
+      <svg
+        viewBox={`0 0 ${W} ${H}`}
+        preserveAspectRatio="none"
+        className="mt-3 h-20 w-full"
+        role="img"
+        aria-label="Cumulative realised profit from settled trades"
+      >
+        {zeroY >= 0 && zeroY <= H ? (
+          <line x1="0" y1={zeroY} x2={W} y2={zeroY} stroke="currentColor" strokeOpacity="0.15" strokeWidth="0.4" className="text-muted-foreground" />
+        ) : null}
+        <polyline
+          points={points.length === 1 ? `0,${y(0).toFixed(2)} ${poly}` : poly}
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1"
+          strokeLinejoin="round"
+          strokeLinecap="round"
+          className={tone}
+        />
+        {points.map((p, i) => (
+          <circle key={p.at + i} cx={x(i)} cy={y(p.cum)} r="1.1" className={p.pnl >= 0 ? 'text-gain' : 'text-loss'} fill="currentColor">
+            <title>{`${p.asset || ''} ${p.pnl >= 0 ? '+' : ''}${fmtUsdt(p.pnl)} USDT`}</title>
+          </circle>
+        ))}
+      </svg>
+    </section>
   );
 }
 

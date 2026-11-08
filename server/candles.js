@@ -23,6 +23,7 @@ const MIN = 60 * 1000;
 
 // How long a bar of each size stays fresh.
 const TTL = {
+  '15m': 1 * MIN,
   '1h': 2 * MIN,
   '4h': 5 * MIN,
   '1d': 15 * MIN,
@@ -33,6 +34,7 @@ const TTL = {
 
 // Bars we want per timeframe: enough for EMA200 wherever the asset's history allows.
 export const DEFAULT_LIMIT = {
+  '15m': 500,
   '1h': 500,
   '4h': 500,
   '1d': 400,
@@ -61,7 +63,7 @@ const BROWSER_HEADERS = {
   'accept-language': 'en-US,en;q=0.9',
 };
 
-const SECONDS = { '1h': 3600, '4h': 14400, '1d': 86400, '1w': 604800 };
+const SECONDS = { '15m': 900, '1h': 3600, '4h': 14400, '1d': 86400, '1w': 604800 };
 
 function num(v) {
   const n = Number(v);
@@ -85,7 +87,7 @@ const PROVIDERS = [
     id: 'binance',
     // The data-api mirror is served from a different edge and is usually the
     // most permissive; api.binance.com is the fallback.
-    intervals: { '1h': '1h', '4h': '4h', '1d': '1d', '1w': '1w', '1mo': '1M' },
+    intervals: { '15m': '15m', '1h': '1h', '4h': '4h', '1d': '1d', '1w': '1w', '1mo': '1M' },
     async fetch(symbol, tf, limit) {
       const interval = this.intervals[tf];
       const pair = `${baseFor('binance', symbol)}USDT`;
@@ -118,7 +120,7 @@ const PROVIDERS = [
   {
     name: 'Bybit (spot)',
     id: 'bybit',
-    intervals: { '1h': '60', '4h': '240', '1d': 'D', '1w': 'W', '1mo': 'M' },
+    intervals: { '15m': '15', '1h': '60', '4h': '240', '1d': 'D', '1w': 'W', '1mo': 'M' },
     async fetch(symbol, tf, limit) {
       const interval = this.intervals[tf];
       const pair = `${baseFor('bybit', symbol)}USDT`;
@@ -147,7 +149,7 @@ const PROVIDERS = [
   {
     name: 'OKX (spot)',
     id: 'okx',
-    intervals: { '1h': '1H', '4h': '4H', '1d': '1D', '1w': '1W', '1mo': '1M' },
+    intervals: { '15m': '15m', '1h': '1H', '4h': '4H', '1d': '1D', '1w': '1W', '1mo': '1M' },
     async fetch(symbol, tf, limit) {
       const bar = this.intervals[tf];
       const inst = `${baseFor('okx', symbol)}-USDT`;
@@ -173,7 +175,7 @@ const PROVIDERS = [
   {
     name: 'KuCoin (spot)',
     id: 'kucoin',
-    intervals: { '1h': '1hour', '4h': '4hour', '1d': '1day', '1w': '1week' },
+    intervals: { '15m': '15min', '1h': '1hour', '4h': '4hour', '1d': '1day', '1w': '1week' },
     async fetch(symbol, tf, limit) {
       const type = this.intervals[tf];
       const pair = `${baseFor('kucoin', symbol)}-USDT`;
@@ -221,7 +223,7 @@ const PROVIDERS = [
   {
     name: 'Kraken',
     id: 'kraken',
-    intervals: { '1h': 60, '4h': 240, '1d': 1440, '1w': 10080 },
+    intervals: { '15m': 15, '1h': 60, '4h': 240, '1d': 1440, '1w': 10080 },
     async fetch(symbol, tf, limit) {
       const interval = this.intervals[tf];
       const pair = `${baseFor('kraken', symbol)}USD`;
@@ -250,7 +252,7 @@ const PROVIDERS = [
     name: 'Coinbase',
     id: 'coinbase',
     // Coinbase has no 4h granularity, so it simply does not advertise one.
-    intervals: { '1h': 3600, '1d': 86400 },
+    intervals: { '15m': 900, '1h': 3600, '1d': 86400 },
     async fetch(symbol, tf, limit) {
       const granularity = this.intervals[tf];
       const product = `${baseFor('coinbase', symbol)}-USD`;
@@ -425,7 +427,7 @@ export async function getCandles({ symbol, coinId, tf, limit }) {
     }
 
     // ---- last resort: CoinGecko (shallow, approximated volume)
-    const cgWindow = { '1h': 1, '4h': 14, '1d': 30, '1w': 365, '1mo': 365 }[tf] || 30;
+    const cgWindow = { '15m': 1, '1h': 1, '4h': 14, '1d': 30, '1w': 365, '1mo': 365 }[tf] || 30;
     const candles = await coingeckoCandles(coinId, tf, cgWindow, true);
     return {
       candles,

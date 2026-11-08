@@ -151,7 +151,11 @@ export function backtestApi() {
 
             // Resolve on the finest timeframe available so intrabar order is as
             // accurate as possible.
-            const tf = ['1w', '2w', '1mo'].includes(entry.timeframe) ? '1d' : '1h';
+            const tf = ['1w', '2w', '1mo'].includes(entry.timeframe)
+              ? '1d'
+              : entry.timeframe === '15m'
+              ? '15m'
+              : '1h';
             let series;
             try {
               series = await getCandles({ symbol: entry.symbol, coinId: entry.coinId, tf, limit: 1400 });

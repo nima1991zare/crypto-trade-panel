@@ -11,6 +11,43 @@ export function usePortfolio() {
   return useCollection('portfolio');
 }
 
+/**
+ * Combine two rows of the same coin into one position: units are summed and the
+ * buy price becomes the weighted average of both buys — a DCA top-up, not a
+ * second row. Nothing is discarded: the base row keeps its id, sleeve, addedAt
+ * and any notes; only price/amount are recalculated.
+ */
+function mergeHoldings(base, extra) {
+  // Number(null) is 0, so missing values must be screened out explicitly —
+  // a null buy price must never drag the average toward $0.
+  const pos = (v) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : null);
+  const baseAmt = pos(base.amount);
+  const extraAmt = pos(extra.amount);
+  const baseBuy = pos(base.buyPrice);
+  const extraBuy = pos(extra.buyPrice);
+
+  const amount = baseAmt !== null || extraAmt !== null ? (baseAmt || 0) + (extraAmt || 0) : null;
+
+  let buyPrice;
+  if (baseBuy !== null && extraBuy !== null) {
+    buyPrice =
+      baseAmt !== null && extraAmt !== null
+        ? (baseBuy * baseAmt + extraBuy * extraAmt) / (baseAmt + extraAmt) // weighted average
+        : (baseBuy + extraBuy) / 2; // amounts unknown: plain average is the best guess
+  } else {
+    buyPrice = baseBuy !== null ? baseBuy : extraBuy;
+  }
+
+  return {
+    ...base,
+    name: base.name || extra.name,
+    image: base.image || extra.image || null,
+    sleeve: base.sleeve || extra.sleeve,
+    buyPrice: base.cash || isCash(base.symbol) ? 1 : buyPrice,
+    amount,
+  };
+}
+
 export function addHolding(coin, buyPrice, amount) {
   const symbol = (coin.symbol || '').toUpperCase();
   const cash = isCash(symbol);
@@ -28,22 +65,72 @@ export function addHolding(coin, buyPrice, amount) {
     sleeve: cash ? 'cash' : coin.sleeve || 'investment',
     addedAt: new Date().toISOString(),
   };
+  let result = holding;
   updateCollection('portfolio', (list) => {
-    // Adding more of the same stablecoin tops up the budget rather than creating
-    // a second cash row.
-    if (cash) {
-      const existing = list.find((h) => h.coinId === coin.id);
-      if (existing) {
-        return list.map((h) =>
-          h.id === existing.id
-            ? { ...h, amount: (Number(h.amount) || 0) + (Number(amount) || 0), cash: true, buyPrice: 1 }
-            : h
-        );
-      }
+    // Buying more of a coin you already hold averages into the existing row
+    // (weighted average buy price, summed units) instead of adding a duplicate.
+    // For stablecoins this simply tops up the budget.
+    const existing = list.find((h) => h.coinId === coin.id);
+    if (existing) {
+      result = mergeHoldings(existing, holding);
+      return list.map((h) => (h.id === existing.id ? result : h));
     }
     return [...list, holding];
   });
-  return holding;
+  return result;
+}
+
+/**
+ * One-time cleanup for portfolios saved before same-coin buys were averaged:
+ * folds duplicate rows of the same coin into one, keeping the oldest row and
+ * weight-averaging the buy price across all of them. No holdings are lost.
+ */
+export function dedupePortfolio() {
+  updateCollection('portfolio', (list) => {
+    const byCoin = new Map();
+    let changed = false;
+    for (const h of list) {
+      const prev = byCoin.get(h.coinId);
+      if (prev) {
+        byCoin.set(h.coinId, mergeHoldings(prev, h));
+        changed = true;
+      } else {
+        byCoin.set(h.coinId, h);
+      }
+    }
+    return changed ? [...byCoin.values()] : list;
+  });
+}
+
+/**
+ * Set the USDT wallet balance to an exact figure — used when a leverage trade is
+ * settled in the journal and the trader types in the real post-fee balance from
+ * the exchange. Updates the existing USDT row, or creates one if none exists.
+ */
+export function setCashBalance(newAmount) {
+  const amount = Number(newAmount);
+  if (!Number.isFinite(amount) || amount < 0) return;
+  updateCollection('portfolio', (list) => {
+    const usdt = list.find((h) => String(h.symbol).toUpperCase() === 'USDT');
+    if (usdt) {
+      return list.map((h) => (h.id === usdt.id ? { ...h, amount, cash: true, buyPrice: 1 } : h));
+    }
+    return [
+      ...list,
+      {
+        id: `tether-${Date.now()}`,
+        coinId: 'tether',
+        name: 'Tether',
+        symbol: 'USDT',
+        image: null,
+        buyPrice: 1,
+        amount,
+        cash: true,
+        sleeve: 'cash',
+        addedAt: new Date().toISOString(),
+      },
+    ];
+  });
 }
 
 /** Holdings sorted by live value, largest first. Cash rows sort with the rest. */

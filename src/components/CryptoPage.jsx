@@ -29,8 +29,8 @@ export default function CryptoPage({ initialCoin, onInitialConsumed }) {
 
   return (
     <div className="space-y-5">
-      <UniversalSection onOpenChart={setChartCoin} />
       <WatchlistSection onOpenChart={setChartCoin} />
+      <UniversalSection onOpenChart={setChartCoin} />
     </div>
   );
 }

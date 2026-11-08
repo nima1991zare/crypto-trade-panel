@@ -20,7 +20,7 @@ import { money } from '../lib/format.js';
 import { useActiveInterval } from '../lib/pageActive.js';
 import { CHART, PALETTE } from '../lib/theme.js';
 
-const TIMEFRAMES = ['1h', '4h', '1d', '1w'];
+const TIMEFRAMES = ['15m', '1h', '4h', '1d', '1w'];
 
 const TOOLS = [
   { id: 'cursor', label: 'Cursor', icon: 'cursor', hint: 'Select and move drawings' },

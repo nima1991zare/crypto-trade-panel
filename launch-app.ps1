@@ -37,9 +37,29 @@ function Test-Server {
     }
 }
 
+# All WMI queries go through here with a hard timeout. If the WMI service is
+# hung (it happens - the whole machine's WMI can freeze until a reboot), a bare
+# Get-CimInstance blocks forever and the launcher dies silently in its hidden
+# window. A background job lets us give up and carry on degraded instead.
+function Get-CimWithTimeout([string]$filter, [int]$timeoutSec = 10) {
+    $job = Start-Job -ScriptBlock {
+        param($f)
+        Get-CimInstance Win32_Process -Filter $f -ErrorAction SilentlyContinue |
+            Select-Object ProcessId, Name, CommandLine
+    } -ArgumentList $filter
+    if (Wait-Job $job -Timeout $timeoutSec) {
+        $result = Receive-Job $job -ErrorAction SilentlyContinue
+        Remove-Job $job -Force -ErrorAction SilentlyContinue
+        return $result
+    }
+    Remove-Job $job -Force -ErrorAction SilentlyContinue
+    Write-Log "WMI query timed out after ${timeoutSec}s - continuing without it"
+    return @()
+}
+
 function Stop-Tree([int]$processId) {
     try {
-        Get-CimInstance Win32_Process -Filter "ParentProcessId=$processId" -ErrorAction SilentlyContinue |
+        Get-CimWithTimeout "ParentProcessId=$processId" |
             ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
         Stop-Process -Id $processId -Force -ErrorAction SilentlyContinue
     } catch { }
@@ -51,14 +71,14 @@ function Stop-Tree([int]$processId) {
 # so Process.WaitForExit() is not trustworthy on its own.
 function Get-AppWindows {
     $needle = '--user-data-dir=' + $profileDir
-    Get-CimInstance Win32_Process -Filter "Name='chrome.exe' OR Name='msedge.exe' OR Name='brave.exe'" -ErrorAction SilentlyContinue |
+    Get-CimWithTimeout "Name='chrome.exe' OR Name='msedge.exe' OR Name='brave.exe'" |
         Where-Object { $_.CommandLine -and $_.CommandLine.Contains($needle) }
 }
 
 function Wait-AppClosed {
     # Poll until every browser process using our profile is gone.
     while ($true) {
-        Start-Sleep -Seconds 2
+        Start-Sleep -Seconds 5
         $open = @(Get-AppWindows)
         if ($open.Count -eq 0) { return }
     }
@@ -67,7 +87,7 @@ function Wait-AppClosed {
 # Any node process running THIS project's vite - catches servers left behind by
 # an earlier launcher generation or a crashed run.
 function Get-OrphanServers {
-    Get-CimInstance Win32_Process -Filter "Name='node.exe'" -ErrorAction SilentlyContinue |
+    Get-CimWithTimeout "Name='node.exe'" |
         Where-Object { $_.CommandLine -and $_.CommandLine -like '*vite*' -and $_.CommandLine -like "*$root*" }
 }
 

@@ -9,6 +9,7 @@ import { money } from '../lib/format.js';
 import { CHART } from '../lib/theme.js';
 
 const TIMEFRAMES = [
+  { id: '15m', label: '15M' },
   { id: '1h', label: '1H' },
   { id: '4h', label: '4H' },
   { id: '1d', label: '1D' },

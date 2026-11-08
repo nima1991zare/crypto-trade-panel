@@ -112,8 +112,9 @@ Daily close in ~${Math.round(minutesToDailyClose / 60)}h | Days to weekly close:
 Timing notes:
 ${notes.length ? notes.map((n) => `- ${n}`).join('\n') : '- Nothing unusual about the current session.'}
 
-Let this timing affect conviction, position leverage and whether a setup is worth taking at all.
-In low-activity or dead-zone conditions prefer smaller leverage or no_trade unless confluence is exceptional.`;
+Let this timing affect conviction, leverage and the risk grade — never the decision to answer.
+In low-activity or dead-zone conditions prefer smaller leverage, grade the risk higher and lower the
+confidence unless confluence is exceptional.`;
 }
 
 // ------------------------------------------------------- cached news as context
@@ -147,6 +148,13 @@ export function recentNewsContext(symbol) {
 // the model can do proper top-down multi-timeframe analysis. Bar counts are sized
 // so EMA200 is genuinely computable wherever the asset has the history.
 export const TF_CONFIG = {
+  '15m': {
+    primary: { tf: '15m', bars: 500 },
+    context: [
+      { tf: '1h', bars: 300 },
+      { tf: '4h', bars: 250 },
+    ],
+  },
   '1h': {
     primary: { tf: '1h', bars: 500 },
     context: [
@@ -167,6 +175,7 @@ export const TF_CONFIG = {
 };
 
 export const TF_LABEL = {
+  '15m': '15 minute',
   '1h': '1 hour',
   '4h': '4 hour',
   '1d': 'daily',
@@ -215,9 +224,11 @@ Open positions: ${held}${open.length >= tier.positions ? '  ← AT THE POSITION 
 
 Rules this imposes on your answer:
 1. Never propose leverage above X${tier.maxLev}. If conviction deserves more, say so in the reason and still cap it.
-2. The first target must be at least ${tier.minRR}R or the answer is no_trade.
+2. Aim for a first target of at least ${tier.minRR}R. If structure genuinely cannot offer that, keep the
+   plan but grade risk "high", state the actual R multiple, and say what would need to change.
 3. If the position limit is reached, or ${symbol || 'this asset'} is correlated with something already held
-   beyond the per-bucket limit, prefer no_trade and explain which limit blocks it.
+   beyond the per-bucket limit, still give the directional plan but flag the blocking limit in "warning"
+   and grade the risk accordingly.
 4. Do not compute position sizes yourself — the panel does that from this budget. Give precise levels.
 `;
   } catch {

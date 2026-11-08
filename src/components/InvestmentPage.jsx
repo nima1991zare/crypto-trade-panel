@@ -2,10 +2,10 @@ import { useState } from 'react';
 import Icon, { Spinner } from './Icons.jsx';
 import { CoinSearch } from './CryptoPage.jsx';
 import { InvestPicksList, VERDICT_TAG } from './InvestPicks.jsx';
+import TrendProjection, { OutlookBadges } from './TrendProjection.jsx';
 import { SkeletonRows } from './Skeleton.jsx';
 import { api } from '../lib/api.js';
 import { addAlertOnce } from '../lib/alerts.js';
-import { addHolding } from '../lib/portfolio.js';
 import { money } from '../lib/format.js';
 
 export default function InvestmentPage({ onOpenCoin, onNavigate }) {
@@ -27,13 +27,11 @@ function CoinVerdictCard({ onOpenCoin, onNavigate }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
-  const [added, setAdded] = useState(false);
 
   const analyse = async (picked, force = false) => {
     setCoin(picked);
     setData(null);
     setError(null);
-    setAdded(false);
     setLoading(true);
     try {
       const out = await api.invest({ action: 'coin', coinId: picked.id, symbol: picked.symbol, force });
@@ -108,6 +106,10 @@ function CoinVerdictCard({ onOpenCoin, onNavigate }) {
 
           <p className="text-sm leading-relaxed text-muted-foreground">{data.reason}</p>
 
+          <OutlookBadges timeframes={data.timeframes} />
+
+          <TrendProjection history={data.history} projection={data.projection} price={data.coin?.price} />
+
           <ul className="space-y-1.5">
             {(data.points || []).map((p) => (
               <li key={p} className="flex gap-2 text-xs text-muted-foreground">
@@ -146,25 +148,11 @@ function CoinVerdictCard({ onOpenCoin, onNavigate }) {
           <div className="flex flex-wrap gap-2 pt-1">
             <button
               type="button"
-              onClick={() => {
-                addHolding({ ...coin, image: coin?.image }, data.coin?.price, null);
-                setAdded(true);
-              }}
-              disabled={added}
-              className="neu-btn-primary focus-ring flex items-center gap-1.5 px-3 py-1.5 text-xs"
+              onClick={() => onNavigate?.('wallet')}
+              className="neu-btn focus-ring px-3 py-1.5 text-xs font-medium"
             >
-              <Icon name={added ? 'check' : 'plus'} className="h-3.5 w-3.5" />
-              {added ? 'Added to My Wallet' : 'Add to My Wallet'}
+              Open My Wallet
             </button>
-            {added ? (
-              <button
-                type="button"
-                onClick={() => onNavigate?.('wallet')}
-                className="neu-btn focus-ring px-3 py-1.5 text-xs font-medium"
-              >
-                Open My Wallet
-              </button>
-            ) : null}
             <button
               type="button"
               onClick={() => onOpenCoin?.({ ...coin })}

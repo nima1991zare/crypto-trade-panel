@@ -5,6 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import Anthropic from '@anthropic-ai/sdk';
+import { fetch as undiciFetch, ProxyAgent } from 'undici';
 
 import { recordSpend } from '../db.js';
 import { isAuthError } from './http.js';
@@ -67,13 +68,35 @@ export function hasUsableApiKey() {
   return Boolean(k) && k !== PLACEHOLDER && k.length > 12;
 }
 
+// Node ignores the Windows system proxy and HTTP(S)_PROXY env vars by default,
+// so on machines that reach the internet through a local VPN/proxy every direct
+// request to api.anthropic.com is sent from the real IP and rejected with
+// 403 "Request not allowed". Route the SDK through the proxy when one is set.
+function proxyUrl() {
+  return (
+    process.env.HTTPS_PROXY ||
+    process.env.https_proxy ||
+    process.env.HTTP_PROXY ||
+    process.env.http_proxy ||
+    ''
+  ).trim();
+}
+
 let client = null;
 let clientKey = null;
+let clientProxy = null;
 export function getClient() {
   const key = (process.env.ANTHROPIC_API_KEY || '').trim();
-  if (!client || clientKey !== key) {
-    client = new Anthropic({ apiKey: key });
+  const proxy = proxyUrl();
+  if (!client || clientKey !== key || clientProxy !== proxy) {
+    const options = { apiKey: key };
+    if (proxy) {
+      const dispatcher = new ProxyAgent(proxy);
+      options.fetch = (url, init) => undiciFetch(url, { ...init, dispatcher });
+    }
+    client = new Anthropic(options);
     clientKey = key;
+    clientProxy = proxy;
   }
   return client;
 }

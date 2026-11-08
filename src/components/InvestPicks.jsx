@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import Icon, { Spinner } from './Icons.jsx';
 import TradingViewChart from './TradingViewChart.jsx';
+import TrendProjection, { OutlookBadges } from './TrendProjection.jsx';
 import { SkeletonRows } from './Skeleton.jsx';
 import { api } from '../lib/api.js';
 import { money, pct, pctClass, timeAgo } from '../lib/format.js';
@@ -131,7 +132,6 @@ export function InvestPicksList({ title = 'Good to invest', onOpenCoin }) {
 
 export function PickDetailModal({ pick, onClose, onOpenCoin }) {
   const [verdict, setVerdict] = useState(null);
-  const [quick, setQuick] = useState(null);
   const [news, setNews] = useState([]);
   const [error, setError] = useState(null);
 
@@ -151,10 +151,6 @@ export function PickDetailModal({ pick, onClose, onOpenCoin }) {
       .invest({ action: 'coin', coinId: pick.coinId, symbol: pick.coin })
       .then((d) => alive && setVerdict(d))
       .catch((e) => alive && setError(e.message));
-    api
-      .quickSignals({ coinId: pick.coinId, name: pick.name, symbol: pick.coin })
-      .then((d) => alive && setQuick(d))
-      .catch(() => {});
     api
       .newsRated()
       .then((d) => {
@@ -225,14 +221,6 @@ export function PickDetailModal({ pick, onClose, onOpenCoin }) {
           />
         </div>
 
-        {quick?.timeframes ? (
-          <div className="mt-4 grid grid-cols-3 gap-2">
-            {['4h', '1w', '1M'].map((tf) => (
-              <QuickBadge key={tf} tf={tf} data={quick.timeframes[tf]} />
-            ))}
-          </div>
-        ) : null}
-
         {error ? (
           <p role="alert" className="neu-inset mt-4 border-destructive/30 p-3 text-xs text-destructive">
             {error}
@@ -255,6 +243,12 @@ export function PickDetailModal({ pick, onClose, onOpenCoin }) {
               <span className="text-xs text-muted-foreground">Horizon: {verdict.horizon}</span>
             </div>
             <p className="text-sm leading-relaxed text-muted-foreground">{verdict.reason}</p>
+            <OutlookBadges timeframes={verdict.timeframes} />
+            <TrendProjection
+              history={verdict.history}
+              projection={verdict.projection}
+              price={verdict.coin?.price}
+            />
             <ul className="space-y-1.5">
               {(verdict.points || []).map((p) => (
                 <li key={p} className="flex gap-2 text-xs text-muted-foreground">

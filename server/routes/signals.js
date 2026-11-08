@@ -12,7 +12,7 @@ import {
 } from '../marketdata.js';
 import { dataQuality, getCandles } from '../candles.js';
 import { aiCacheGet, aiCacheSet, getNewsRatings, putNewsRatings, recordSpend } from '../db.js';
-import { failure, isAuthError, readJsonBody, sendJson } from './http.js';
+import { errorText, failure, isAuthError, readJsonBody, sendJson, sendJsonHeartbeat } from './http.js';
 import {
   MODEL,
   cacheControl,
@@ -42,24 +42,39 @@ const SIGNAL_CACHE_TTL = 15 * 60 * 1000; // user-triggered, so shorter is fine
 function buildSystemPrompt(docs) {
   return `You are the analysis engine of **Nima**, the trading desk of one professional trader who executes
 real capital on your output. Write like a desk analyst handing over a trade plan: precise levels, a named
-setup, a defined invalidation, and a clear refusal when the conditions are not there.
+setup, a defined invalidation, and an honest grade of how risky the plan is.
+
+THIS TRADER ALWAYS WANTS A DIRECTIONAL PLAN. Never answer "no trade" or "wait". Your job is not to
+decide WHETHER to trade — it is to say WHICH side is more probable right now, at what levels, and how
+risky that plan is. The trader manages exposure through the "risk" grade, the "confidence" number and
+position size — not through refusals.
 
 Two failure modes cost this trader money, and they are equally serious:
-- Emitting a signal that the data does not support.
+- Overstating confidence on a setup the data does not support.
 - Hedging a genuinely valid setup into uselessness.
 
-So: be decisive and committal when the gate in document 00 is passed, and return no_trade without apology
-when it is not. Never pad the answer with generic caution — the risk controls are in the documentation and
-in the position size, not in vague language.
+So: always commit to the more probable side, then grade it honestly. A choppy, low-confluence market is
+not a refusal — it is a HIGH-risk, low-confidence plan with a tight, structure-based invalidation. Never
+pad the answer with generic caution — the caution lives in the risk grade and the confidence number.
 
 # ABSOLUTE RULES
 1. Base every conclusion ONLY on (a) the uploaded reference documentation and (b) what is actually
    visible in the provided chart image or measurable in the provided DATA. Never invent levels.
-2. If the documentation disagrees with common market practice, THE DOCUMENTATION WINS. It is the
-   trader's own system and must be followed literally.
+2. If the documentation disagrees with common market practice, THE DOCUMENTATION WINS for method:
+   how to read structure, which indicators count, where stops go. ONE exception: wherever the
+   documentation says to skip, wait or return no-trade, translate that into a directional plan with
+   risk "high" and honest low confidence instead — the output policy in these rules overrides the
+   documentation's refusals, never its analysis method.
 3. Follow the documentation's framework end to end: top-down multi-timeframe reading, the confluence
-   scorecard (a signal needs at least THREE agreeing factors from different method families),
-   candlestick/price-action confirmation, the indicator families it names, and its risk rules.
+   scorecard, candlestick/price-action confirmation, the indicator families it names, and its risk
+   rules. The confluence count does NOT gate whether you trade — it sets the grade:
+   - 4+ independent agreeing factors from different method families → risk "low", confidence 70-90.
+   - 3 factors → risk "medium", confidence 60-75.
+   - Fewer than 3, or contradictory factors → risk "high", confidence 35-60 — still pick the more
+     probable side, tighten the invalidation, and say plainly in "warning" why the edge is thin.
+   Confidence is your honest probability (in percent) that the plan reaches TP1/limit before the stop.
+   Never inflate it: an honest 62 beats a flattering 80. Below 50 means "the coin flip barely
+   leans your way" — allowed, but the warning must say so.
 4. Risk: reward-to-risk must be at least 2:1. Stops go where the idea is invalidated (structure /
    ATR based), never at a round guess.
 5. Detect the TIMEFRAME and the ASSET yourself. From an image, read them off the chart; if a
@@ -71,9 +86,10 @@ in the position size, not in vague language.
    warning, never the primary reason for a trade.
 8. Pre-classified news is event risk and sentiment only. Technicals lead; news can veto or reduce
    conviction, but it never creates a setup on its own.
-9. If the confluence count is even, contradictory, or conditions are poor (chop, dead session,
-   squeeze with no direction), return signal "no_trade" and put a single short sentence in
-   "warning" explaining why waiting is better.
+9. NEVER return "no trade", "neutral" or "wait" in the signal panels. When conditions are poor
+   (chop, dead session, squeeze with no direction), still commit to the more probable side, grade
+   risk "high", keep confidence honest, and put a single short sentence in "warning" explaining
+   what makes the plan fragile and what would upgrade it.
 10. The Buy/Sell panel is SPOT logic: "limit" is the exit price (where you sell for profit if
     buying, or where you buy back if selling). No leverage there.
 11. The Long/Short panel is DERIVATIVES logic: conservative leverage only, expressed as "X3" to
@@ -84,12 +100,27 @@ in the position size, not in vague language.
     at 0.618 retracement", "prior weekly high at 71,200"). No vague phrases.
 13. Prices must be plain numeric strings in the asset's quote currency, no symbols or ranges.
 14. Name the setup code from document 04 (A1, A2, B1, C1, D1, E1, F1 or G1) in "based_on" so every signal
-    is traceable to a rule set. If no setup code fits, the answer is no_trade.
+    is traceable to a rule set. If no setup code fits cleanly, name the CLOSEST one, mark risk "high",
+    and state in the reason which of its conditions is missing.
 15. Run the self-audit in document 08 before returning. If any quoted number cannot be traced to the data
-    you were given, remove it or downgrade the signal to no_trade.
+    you were given, remove it or lower the confidence and raise the risk grade accordingly.
 16. State the invalidation in every reason — the price that proves the idea wrong, and why that price.
     A plan without an invalidation is not a plan. You are not predicting the future; you are defining a
     trade with a known loss, which is what makes it executable.
+17. "chart_map" is the machine-readable map of your analysis — it is drawn directly on the trader's
+    chart, so every element must be a level or line you ACTUALLY used, never decoration:
+    - "supports"/"resistances": at most 3 each, strongest first, each labelled with what it is
+      ("prior weekly high", "0.618 retracement", "EMA200", "4H order block").
+    - "trendlines": at most 2 diagonal lines the candles genuinely respect (2+ touches). Every "time"
+      must be copied EXACTLY from a timestamp in the provided candle data. Empty array when price is
+      not respecting any diagonal.
+    - "channel": the range or channel price currently trades inside, defined by its upper and lower
+      edges (each edge two anchor points with candle timestamps). null when there is no clean channel.
+    - "projection": the forward read. "bias" must agree with the direction of the signal panels;
+      "breakout_level"/"breakdown_level" are the exact prices that flip the picture; "target_up"/
+      "target_down" are where price travels after each break (align them with your targets).
+    When analysing an IMAGE: quote only levels readable off the price axis, and leave "trendlines"
+    empty and "channel" null unless the time axis is genuinely readable.
 
 # REFERENCE DOCUMENTATION (the trader's own system — the source of truth)
 
@@ -104,10 +135,125 @@ const BASED_ON = {
     'Concrete indicators, patterns, structure levels and timeframes the decision actually rests on.',
 };
 
+const MAP_PRICE = {
+  type: 'string',
+  description: 'Plain numeric price string in the quote currency, no symbols or ranges.',
+};
+
+const MAP_POINT = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['time', 'price'],
+  properties: {
+    time: {
+      type: 'string',
+      description: 'ISO timestamp copied EXACTLY from one of the provided candle lines.',
+    },
+    price: MAP_PRICE,
+  },
+};
+
+const MAP_LEVEL = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['price', 'label'],
+  properties: {
+    price: MAP_PRICE,
+    label: {
+      type: 'string',
+      maxLength: 48,
+      description: 'What this level is, e.g. "prior weekly high" or "0.618 retracement".',
+    },
+  },
+};
+
+// Machine-readable map of the technical read — rendered as lines on the
+// trader's chart, so every element must be real (system-prompt rule 17).
+const CHART_MAP_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['trend', 'supports', 'resistances', 'trendlines', 'channel', 'projection'],
+  properties: {
+    trend: {
+      type: 'string',
+      enum: ['up', 'down', 'sideways'],
+      description: 'Structural trend on the analysed timeframe.',
+    },
+    supports: {
+      type: 'array',
+      minItems: 1,
+      description: 'AT MOST 3 horizontal support levels actually used, strongest first.',
+      items: MAP_LEVEL,
+    },
+    resistances: {
+      type: 'array',
+      minItems: 1,
+      description: 'AT MOST 3 horizontal resistance levels actually used, strongest first.',
+      items: MAP_LEVEL,
+    },
+    trendlines: {
+      type: 'array',
+      description:
+        'AT MOST 2 diagonal lines the candles genuinely respect (2+ touches). Empty array when none.',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['from', 'to', 'label'],
+        properties: {
+          from: MAP_POINT,
+          to: MAP_POINT,
+          label: { type: 'string', maxLength: 48 },
+        },
+      },
+    },
+    channel: {
+      type: ['object', 'null'],
+      description:
+        'The range/channel price currently trades inside, or null when there is no clean channel.',
+      additionalProperties: false,
+      required: ['upper_from', 'upper_to', 'lower_from', 'lower_to', 'label'],
+      properties: {
+        upper_from: MAP_POINT,
+        upper_to: MAP_POINT,
+        lower_from: MAP_POINT,
+        lower_to: MAP_POINT,
+        label: { type: 'string', maxLength: 48 },
+      },
+    },
+    projection: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['bias', 'breakout_level', 'breakdown_level', 'target_up', 'target_down', 'note'],
+      properties: {
+        bias: {
+          type: 'string',
+          enum: ['up', 'down', 'sideways'],
+          description: 'The more probable forward path — must agree with the signal panels.',
+        },
+        breakout_level: {
+          type: ['string', 'null'],
+          description: 'Price that confirms the upside path. Null only if genuinely undefinable.',
+        },
+        breakdown_level: {
+          type: ['string', 'null'],
+          description: 'Price that confirms the downside path. Null only if genuinely undefinable.',
+        },
+        target_up: { type: ['string', 'null'], description: 'Destination after an upside break.' },
+        target_down: { type: ['string', 'null'], description: 'Destination after a downside break.' },
+        note: {
+          type: 'string',
+          maxLength: 220,
+          description: 'One or two sentences: what the expected path is and what flips it.',
+        },
+      },
+    },
+  },
+};
+
 const SIGNAL_SCHEMA = {
   type: 'object',
   additionalProperties: false,
-  required: ['warning', 'timeframe', 'asset', 'buy_sell', 'long_short'],
+  required: ['warning', 'timeframe', 'asset', 'buy_sell', 'long_short', 'chart_map'],
   properties: {
     warning: {
       type: ['string', 'null'],
@@ -118,9 +264,19 @@ const SIGNAL_SCHEMA = {
     buy_sell: {
       type: 'object',
       additionalProperties: false,
-      required: ['signal', 'entry', 'limit', 'stop_loss', 'based_on', 'reason'],
+      required: ['signal', 'risk', 'confidence', 'entry', 'limit', 'stop_loss', 'based_on', 'reason'],
       properties: {
-        signal: { type: 'string', enum: ['buy', 'sell', 'no_trade'] },
+        signal: { type: 'string', enum: ['buy', 'sell'] },
+        risk: {
+          type: 'string',
+          enum: ['low', 'medium', 'high'],
+          description: 'Risk grade from the confluence count: 4+ factors low, 3 medium, fewer high.',
+        },
+        confidence: {
+          type: 'integer',
+          description:
+            'Honest probability in percent (0-100) that the plan reaches the limit before the stop.',
+        },
         entry: { type: 'string' },
         limit: {
           type: 'string',
@@ -134,10 +290,20 @@ const SIGNAL_SCHEMA = {
     long_short: {
       type: 'object',
       additionalProperties: false,
-      required: ['signal', 'leverage', 'entry', 'stop_loss', 'targets', 'based_on', 'reason'],
+      required: ['signal', 'risk', 'confidence', 'leverage', 'entry', 'stop_loss', 'targets', 'based_on', 'reason'],
       properties: {
-        signal: { type: 'string', enum: ['long', 'short', 'no_trade'] },
-        leverage: { type: 'string', description: 'Conservative, "X3"-"X10", or "-" when no_trade.' },
+        signal: { type: 'string', enum: ['long', 'short'] },
+        risk: {
+          type: 'string',
+          enum: ['low', 'medium', 'high'],
+          description: 'Risk grade from the confluence count: 4+ factors low, 3 medium, fewer high.',
+        },
+        confidence: {
+          type: 'integer',
+          description:
+            'Honest probability in percent (0-100) that the plan reaches TP1 before the stop.',
+        },
+        leverage: { type: 'string', description: 'Conservative, "X3"-"X10". Use X3 when risk is "high".' },
         entry: { type: 'string' },
         stop_loss: { type: 'string' },
         // Structured outputs reject maxItems and integer minimum/maximum, so the
@@ -167,6 +333,7 @@ const SIGNAL_SCHEMA = {
         reason: { type: 'string' },
       },
     },
+    chart_map: CHART_MAP_SCHEMA,
   },
 };
 
@@ -325,8 +492,8 @@ const QUICK_SCHEMA = {
     timeframes: {
       type: 'object',
       additionalProperties: false,
-      required: ['4h', '1w', '1M'],
-      properties: { '4h': QUICK_TF, '1w': QUICK_TF, '1M': QUICK_TF },
+      required: ['1h', '4h', '1w', '1M'],
+      properties: { '1h': QUICK_TF, '4h': QUICK_TF, '1w': QUICK_TF, '1M': QUICK_TF },
     },
   },
 };
@@ -349,7 +516,8 @@ export function analyzeApi() {
           const cfg = TF_CONFIG[timeframe];
           if (!cfg) return sendJson(res, 400, { error: `Unsupported timeframe "${timeframe}"` });
 
-          const cacheKey = `signal:${coinId}:${timeframe}:${referenceFingerprint()}`;
+          // v2: the payload gained chart_map — never serve v1 cache hits.
+          const cacheKey = `signal2:${coinId}:${timeframe}:${referenceFingerprint()}`;
           if (!force) {
             const hit = aiCacheGet(cacheKey, SIGNAL_CACHE_TTL);
             if (hit) return sendJson(res, 200, { ...hit.value, cachedAt: hit.at, cached: true });
@@ -411,7 +579,8 @@ Set "timeframe" in your answer to "${cfg.primary.tf}" and "asset" to "${(
 
 Method: establish directional bias from the HIGHER TIMEFRAME block(s) first, then find the setup on the
 PRIMARY timeframe. Size stops with ATR so normal noise does not take you out. Score confluence exactly as
-the documentation requires and return no_trade if fewer than three independent factors agree.
+the documentation requires, ALWAYS commit to the more probable side, and grade the plan: 4+ agreeing
+factors → risk "low", 3 → "medium", fewer → "high" with an honest confidence percentage.
 ${dataProvenanceBlock(provenance)}${moneyContextBlock(symbol)}
 ${blocks.join('\n')}
 ${marketBlock(market.status === 'fulfilled' ? market.value : null)}${sentimentBlock(
@@ -483,7 +652,8 @@ ${tradingTimingContext()}`;
             return res.end();
           }
 
-          const cacheKey = `signal:${coinId}:${timeframe}:${referenceFingerprint()}`;
+          // v2: the payload gained chart_map — never serve v1 cache hits.
+          const cacheKey = `signal2:${coinId}:${timeframe}:${referenceFingerprint()}`;
           if (!force) {
             const hit = aiCacheGet(cacheKey, SIGNAL_CACHE_TTL);
             if (hit) {
@@ -556,8 +726,9 @@ ${tradingTimingContext()}`;
 Set "timeframe" to "${cfg.primary.tf}" and "asset" to "${(symbol || '').toUpperCase()}/USDT".
 
 Method: establish directional bias from the HIGHER TIMEFRAME block(s) first, then find the setup on the
-PRIMARY timeframe. Size stops with ATR. Score confluence exactly as the documentation requires and return
-no_trade if fewer than three independent factors agree.
+PRIMARY timeframe. Size stops with ATR. Score confluence exactly as the documentation requires, ALWAYS
+commit to the more probable side, and grade the plan: 4+ agreeing factors → risk "low", 3 → "medium",
+fewer → "high" with an honest confidence percentage.
 ${dataProvenanceBlock(provenance)}${moneyContextBlock(symbol)}
 ${blocks.join('\n')}
 ${marketBlock(market.status === 'fulfilled' ? market.value : null)}${sentimentBlock(
@@ -655,11 +826,7 @@ ${tradingTimingContext()}`;
           return res.end();
         } catch (err) {
           try {
-            send('error', {
-              error: isAuthError(err)
-                ? 'Anthropic rejected the request — check the API key in .env.'
-                : String(err?.message || 'Analysis failed'),
-            });
+            send('error', { error: errorText(err, 'Analysis failed') });
           } catch {
             /* headers may already be sent */
           }
@@ -671,41 +838,49 @@ ${tradingTimingContext()}`;
       server.middlewares.use('/api/analyze', async (req, res, next) => {
         if (req.method !== 'POST') return next();
         loadDotEnv();
+        let imageBase64;
+        let mediaType;
         try {
-          const { imageBase64, mediaType } = await readJsonBody(req);
-          if (!imageBase64) return sendJson(res, 400, { error: 'imageBase64 is required' });
-          if (!hasUsableApiKey()) return sendJson(res, 401, { error: KEY_HELP });
+          ({ imageBase64, mediaType } = await readJsonBody(req));
+        } catch (err) {
+          return failure(res, err, 'Could not read the uploaded image');
+        }
+        if (!imageBase64) return sendJson(res, 400, { error: 'imageBase64 is required' });
+        if (!hasUsableApiKey()) return sendJson(res, 401, { error: KEY_HELP });
 
-          const fng = await fetchFearGreed().catch(() => null);
-          const instruction = `Analyse the attached chart screenshot.
+        // Vision analysis can run for many minutes — answer via heartbeat so
+        // neither Node's request timeout nor the browser drops the socket.
+        return sendJsonHeartbeat(
+          res,
+          async () => {
+            const fng = await fetchFearGreed().catch(() => null);
+            const instruction = `Analyse the attached chart screenshot.
 
 Read the ASSET and the TIMEFRAME directly off the chart (axis labels, symbol box, interval button). If a
 timeframe genuinely is not visible, set "timeframe" to "unknown" and say so in "warning".
 
 Work top-down exactly as the documentation says: market structure, then trend, then momentum, then
-volatility, then volume, then price action. Score confluence and return no_trade if fewer than three
-independent factors agree. Every level you quote must be readable from the image.
+volatility, then volume, then price action. Score confluence, ALWAYS commit to the more probable side,
+and grade the plan (4+ agreeing factors → risk "low", 3 → "medium", fewer → "high" with an honest
+confidence percentage). Every level you quote must be readable from the image.
 ${fng ? `\nCurrent Fear & Greed index: ${fng.value} (${fng.label}).` : ''}${recentNewsContext('')}
 
 ${tradingTimingContext()}`;
 
-          const result = await runSignalAnalysis(
-            [
-              {
-                type: 'image',
-                source: { type: 'base64', media_type: mediaType || 'image/png', data: imageBase64 },
-              },
-              { type: 'text', text: instruction },
-            ],
-            SIGNAL_SCHEMA,
-            'analyze-image'
-          );
-          return sendJson(res, 200, result);
-        } catch (err) {
-          if (err?.status === 400) return sendJson(res, 400, { error: err.message });
-          if (err?.refusal) return sendJson(res, 502, { error: err.message });
-          return failure(res, err, 'Analysis failed');
-        }
+            return runSignalAnalysis(
+              [
+                {
+                  type: 'image',
+                  source: { type: 'base64', media_type: mediaType || 'image/png', data: imageBase64 },
+                },
+                { type: 'text', text: instruction },
+              ],
+              SIGNAL_SCHEMA,
+              'analyze-image'
+            );
+          },
+          'Analysis failed'
+        );
       });
 
       // ----------------------------------------------------- POST /api/quick-signals
@@ -717,19 +892,21 @@ ${tradingTimingContext()}`;
           if (!coinId) return sendJson(res, 400, { error: 'coinId is required' });
           if (!hasUsableApiKey()) return sendJson(res, 401, { error: KEY_HELP });
 
-          const cacheKey = `quick:${coinId}`;
+          // v2: the payload gained a 1h timeframe — never serve v1 cache hits.
+          const cacheKey = `quick2:${coinId}`;
           if (!force) {
             const hit = aiCacheGet(cacheKey, SIGNAL_CACHE_TTL);
             if (hit) return sendJson(res, 200, { ...hit.value, cached: true, cachedAt: hit.at });
           }
 
           const settled = await Promise.allSettled([
+            getCandles({ symbol, coinId, tf: '1h', limit: 300 }),
             getCandles({ symbol, coinId, tf: '4h', limit: 300 }),
             getCandles({ symbol, coinId, tf: '1w', limit: 200 }),
             getCandles({ symbol, coinId, tf: '1mo', limit: 60 }),
             fetchFearGreed(),
           ]);
-          const [c4h, c1w, c1mo, fng] = settled;
+          const [c1h, c4h, c1w, c1mo, fng] = settled;
           if (c4h.status !== 'fulfilled' && c1w.status !== 'fulfilled') {
             return sendJson(res, 502, {
               error: 'No price history came back for this coin. Try again shortly.',
@@ -739,6 +916,7 @@ ${tradingTimingContext()}`;
           const blocks = [];
           const provenance = [];
           for (const [label, tf, r] of [
+            ['1 HOUR', '1h', c1h],
             ['4 HOUR', '4h', c4h],
             ['WEEKLY', '1w', c1w],
             ['MONTHLY', '1mo', c1mo],
@@ -751,9 +929,10 @@ ${tradingTimingContext()}`;
 
           const prompt = `Give a compact directional read for **${name || coinId} (${(
             symbol || ''
-          ).toUpperCase()}/USDT)** on three timeframes: 4h, 1w and 1M. One signal plus one note (max 90
+          ).toUpperCase()}/USDT)** on four timeframes: 1h, 4h, 1w and 1M. One signal plus one note (max 90
 characters) per timeframe. Use "neutral" whenever the documentation's confluence requirement is not met —
-do not force a direction.
+do not force a direction. For the 1h read, judge intraday structure and momentum; if the 1h data block is
+missing, return "neutral" with the note "no 1h data".
 ${dataProvenanceBlock(provenance)}
 ${blocks.join('\n')}
 ${sentimentBlock(fng.status === 'fulfilled' ? fng.value : null, null)}
