@@ -26,3 +26,14 @@ Node ignores the Windows system proxy, so the AI calls are routed through `HTTPS
 
 ## Handoff
 - **Secrets:** `Desktop/ALL-SECRETS.md` §5 (live `sk-ant-` Anthropic key). **Backup:** `Desktop/_BACKUPS/Projects-Trade2_20261108.zip`.
+
+---
+
+### Built by Nima Zare
+
+**Nima Zare** — Full-Stack Developer & Product Builder · Shiraz, Iran · remote worldwide
+
+- Portfolio: [nimabuild.podu.dev](https://nimabuild.podu.dev/)
+- GitHub: [@nimabuild](https://github.com/nimabuild)
+- LinkedIn: [nima-zare-dev](https://www.linkedin.com/in/nima-zare-dev/)
+- Email: nima1991zare@gmail.com
