@@ -34,6 +34,6 @@ Node ignores the Windows system proxy, so the AI calls are routed through `HTTPS
 **Nima Zare** — Full-Stack Developer & Product Builder · Shiraz, Iran · remote worldwide
 
 - Portfolio: [nimabuild.podu.dev](https://nimabuild.podu.dev/)
-- GitHub: [@nimabuild](https://github.com/nimabuild)
+- GitHub: [@nima1991zare](https://github.com/nima1991zare)
 - LinkedIn: [nima-zare-dev](https://www.linkedin.com/in/nima-zare-dev/)
 - Email: nima1991zare@gmail.com
